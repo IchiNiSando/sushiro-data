@@ -3,7 +3,7 @@
 //  - one storelist request per run (live waits); a slot snapshot at most once an hour,
 //    requested sequentially with a pause between stores
 //  - on 403/429 it stops and backs off (6h, doubling, max 48h) — it never retries around a block
-// Output: data/waits/<HK date>.jsonl, data/slots/<HK date>.jsonl, stats.json (avg wait by store x weekday x hour), state.json
+// Output: data/waits/<HK date>.jsonl, data/slots/<HK date>.jsonl ({t, d:[dates], c:{storeId:[count per date]}}), stats.json (avg wait by store x weekday x hour), state.json
 import fs from "node:fs";
 
 const BASE = "https://sushipass.sushiro.com.hk/api/1.1/info";
@@ -73,17 +73,23 @@ try {
 
   // hourly slot-count snapshot (party of 2), sequential and unhurried
   if (now - (state.lastSlotsAt || 0) >= SLOT_EVERY_MS) {
-    const c = {};
+    const counts = {}; // storeId -> { date: n }
+    const dates = new Set();
     for (const s of list) {
       const rows = await get(`reservationtimeslots?storeid=${s.id}&numpersons=2`);
       for (const r of rows) {
         if (r.availability !== "AVAILABLE") continue;
         const d = `${r.date.slice(0, 4)}-${r.date.slice(4, 6)}-${r.date.slice(6, 8)}`;
-        ((c[s.id] = c[s.id] || {})[d] = (c[s.id][d] || 0) + 1);
+        dates.add(d);
+        (counts[s.id] = counts[s.id] || {})[d] = (counts[s.id][d] || 0) + 1;
       }
       await sleep(PAUSE_MS);
     }
-    append(`data/slots/${day}.jsonl`, { t: new Date(now).toISOString(), c });
+    // compact: shared date list + per-store count arrays aligned to it
+    const d = [...dates].sort();
+    const c = {};
+    for (const [id, m] of Object.entries(counts)) c[id] = d.map((x) => m[x] || 0);
+    append(`data/slots/${day}.jsonl`, { t: new Date(now).toISOString(), d, c });
     state.lastSlotsAt = now;
   }
   state.strikes = 0; state.blockedUntil = 0; delete state.reason;
