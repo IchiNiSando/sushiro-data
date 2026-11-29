@@ -57,15 +57,17 @@ if (now < state.blockedUntil) {
 try {
   let list = await get("storelist");
   if (LIMIT) list = list.slice(0, LIMIT);
-  // OFFLINE_CLOSED = store closed; OFFLINE_MANUAL = open, online ticketing off. `wait` is estimated minutes (0,5,10..., cap 180).
-  const open = (s) => !!s.netTicketStatus && s.netTicketStatus !== "OFFLINE_CLOSED";
+  // OFFLINE_CLOSED = store closed; storeStatus OPEN = trading (OFFLINE_MANUAL just means online ticketing is off). `wait` is estimated minutes (0,5,10..., cap 180).
+  const open = (s) => (s.storeStatus ? s.storeStatus === "OPEN" : !!s.netTicketStatus && s.netTicketStatus !== "OFFLINE_CLOSED");
 
   // live waits snapshot + running averages
   const w = {};
+  const g = {}; // groups waiting
   const stats = readJson("stats.json", { version: 1, since: day, samples: 0, stores: {} });
   for (const s of list) {
     if (!open(s)) continue;
     w[s.id] = s.wait;
+    g[s.id] = s.waitingGroup;
     const cell = `${dow}-${hour}`;
     const st = (stats.stores[s.id] = stats.stores[s.id] || {});
     const c = (st[cell] = st[cell] || [0, 0]);
@@ -73,7 +75,7 @@ try {
   }
   stats.samples += 1;
   stats.updatedAt = new Date(now).toISOString();
-  append(`data/waits/${day}.jsonl`, { t: new Date(now).toISOString(), w });
+  append(`data/waits/${day}.jsonl`, { t: new Date(now).toISOString(), w, g });
   save("stats.json", stats);
 
   // hourly slot-count snapshot (party of 2), sequential and unhurried
