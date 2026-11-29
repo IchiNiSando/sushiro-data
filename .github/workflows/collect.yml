@@ -1,12 +1,15 @@
 name: collect
 
+# GitHub's cron skips most slots on its own, so each run (during Hong Kong opening hours) starts the
+# next one ~10 min later. The hourly cron is only a backup restart (skipped if a run is active).
 on:
   schedule:
-    - cron: "*/15 * * * *"   # GitHub may skip or delay runs; gaps are fine for averages
+    - cron: "5 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: collect
@@ -15,14 +18,29 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Guard (cron restart only if no other run is active)
+        id: guard
+        run: |
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            others=$(gh run list -R "${{ github.repository }}" --workflow collect.yml --status in_progress --json databaseId -q '.[].databaseId' | grep -vx "${{ github.run_id }}" | wc -l)
+            if [ "$others" -gt 0 ]; then echo "chain is alive, skipping cron start"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != '1'
       - uses: actions/setup-node@v4
+        if: steps.guard.outputs.skip != '1'
         with:
           node-version: 20
       - run: node collect.mjs
+        if: steps.guard.outputs.skip != '1'
       - name: Commit data
+        if: steps.guard.outputs.skip != '1'
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
@@ -30,3 +48,15 @@ jobs:
           if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
           git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
           git push || (git pull --rebase -q && git push)
+
+      # Keep the chain going only while stores can be open (10:00-23:59 HK); the cron restarts it each morning.
+      - name: Start next run in ~10 min
+        if: always() && steps.guard.outputs.skip != '1'
+        run: |
+          hk=$(( (10#$(date -u +%H) + 8) % 24 ))
+          if [ "$hk" -ge 10 ]; then
+            now=$(date +%s); wait=$(( T0 + 600 - now )); [ "$wait" -gt 0 ] && sleep "$wait"
+            gh workflow run collect.yml -R "${{ github.repository }}"
+          else
+            echo "outside opening hours (HK hour $hk), chain stops until the cron restarts it"
+          fi
