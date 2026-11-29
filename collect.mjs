@@ -45,6 +45,10 @@ function backoff(reason) {
   console.log(`blocked (${reason}); backing off ${hours}h`);
 }
 
+if (now - (state.lastWaitAt || 0) < 5 * 60 * 1000) {
+  console.log("last snapshot under 5 min ago; skipping");
+  process.exit(0);
+}
 if (now < state.blockedUntil) {
   console.log(`backing off until ${new Date(state.blockedUntil).toISOString()}; skipping`);
   process.exit(0);
@@ -92,6 +96,7 @@ try {
     append(`data/slots/${day}.jsonl`, { t: new Date(now).toISOString(), d, c });
     state.lastSlotsAt = now;
   }
+  state.lastWaitAt = now;
   state.strikes = 0; state.blockedUntil = 0; delete state.reason;
   save("state.json", state);
   console.log(`ok: ${Object.keys(w).length} open stores`);
