@@ -57,7 +57,8 @@ if (now < state.blockedUntil) {
 try {
   let list = await get("storelist");
   if (LIMIT) list = list.slice(0, LIMIT);
-  const open = (s) => !!s.netTicketStatus && !s.netTicketStatus.startsWith("OFFLINE");
+  // OFFLINE_CLOSED = store closed; OFFLINE_MANUAL = open, online ticketing off. `wait` is estimated minutes (0,5,10..., cap 180).
+  const open = (s) => !!s.netTicketStatus && s.netTicketStatus !== "OFFLINE_CLOSED";
 
   // live waits snapshot + running averages
   const w = {};
